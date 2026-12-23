@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"active!\" FROM jobs\n            WHERE (owner_user_id = $1 OR owner_client_id = $2)\n              AND status IN ('submitting', 'processing', 'queued')",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "active!",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "a3cda5837e2a3f4a1592abdcc0b37d6f5cca7b5c4f2fe234b41341cc4068b2f8"
+}

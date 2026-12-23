@@ -1,0 +1,23 @@
+# Keep secrets and build artifacts out of every Docker build context.
+.env
+.env.*
+!.env.example
+secrets/*
+!secrets/.gitkeep
+*.pem
+*.key
+
+.git/
+openspec/
+.claude/
+.cursor/
+.agents/
+
+backend/target/
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/coverage/
+frontend/test-results/
+frontend/playwright-report/
+node_modules/

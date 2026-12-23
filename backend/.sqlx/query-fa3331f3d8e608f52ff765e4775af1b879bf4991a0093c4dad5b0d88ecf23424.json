@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH updated AS (\n            UPDATE jobs\n               SET status = 'processing', upstream_trace_id = $2, upstream_project_id = $3,\n                   updated_at = now()\n             WHERE id = $1 AND status = 'submitting'\n            RETURNING id\n         )\n         , recorded AS (\n            INSERT INTO job_events (job_id, source, status, occurred_at)\n            SELECT id, 'system', 'processing', now() FROM updated\n            RETURNING job_id\n         )\n         SELECT job_id FROM recorded, LATERAL pg_notify('job_updates', job_id::text)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "job_id",
+        "type_info": "Uuid"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "fa3331f3d8e608f52ff765e4775af1b879bf4991a0093c4dad5b0d88ecf23424"
+}

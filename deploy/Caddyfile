@@ -1,0 +1,66 @@
+# Public entry point (design D15): TLS, HSTS, routing, a coarse per-IP rate limit.
+#
+# Environment (set in .env, passed through by docker-compose.yml):
+#   PUBLIC_HOST  the public host name, e.g. ocr.example.gov.bd
+#   CADDY_TLS    how the certificate is obtained -- exactly one of:
+#                  you@example.gov.bd          ACME (Let's Encrypt etc.) with this contact email
+#                  internal                    Caddy's own local CA (first run, lab, intranet)
+#                  /certs/cert.pem /certs/key.pem   an operator-provided certificate
+#   RATE_LIMIT_PER_MIN   requests per minute per client address (default 600)
+#   OCR_BASE_PATH        URL path prefix the app is served under, e.g. /intOCR (default none)
+#
+# Plain HTTP on :80 is redirected to HTTPS automatically for any HTTPS site address.
+{
+	order rate_limit before reverse_proxy
+	# HTTP/1.1 and HTTP/2 only: no UDP port is published, so do not advertise HTTP/3.
+	servers {
+		protocols h1 h2
+	}
+	# Logs carry no request headers or bodies.
+	log {
+		output stderr
+		format json
+	}
+}
+
+{$PUBLIC_HOST} {
+	tls {$CADDY_TLS}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	# Never public: metrics are served on a separate internal listener.
+	@metrics path /metrics /metrics/* {$OCR_BASE_PATH:}/metrics {$OCR_BASE_PATH:}/metrics/*
+	handle @metrics {
+		respond 404
+	}
+
+	rate_limit {
+		zone per_client {
+			key    {remote_host}
+			events {$RATE_LIMIT_PER_MIN:600}
+			window 1m
+		}
+	}
+
+	# The API, health probes, and the (opt-in) webhook receiver. The backend
+	# answers 404 for /webhooks/ocr unless webhooks are enabled.
+	@backend path {$OCR_BASE_PATH:}/api/* {$OCR_BASE_PATH:}/healthz {$OCR_BASE_PATH:}/readyz {$OCR_BASE_PATH:}/webhooks/ocr
+	handle @backend {
+		request_body {
+			max_size 30MB
+		}
+		reverse_proxy backend:8080 {
+			# SSE: pass events through as they are written.
+			flush_interval -1
+			header_up -X-Forwarded-Host
+		}
+	}
+
+	# Everything else is the UI.
+	handle {
+		reverse_proxy frontend:3000
+	}
+}

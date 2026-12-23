@@ -1,0 +1,19 @@
+$ python3 ocr_test.py   (run on eblict-gateway, 2026-11-15 19:26:06 UTC)
+OCR API V3.0 test   base URL: http://172.22.11.242/dev
+X-API-KEY: ebl... (15 chars)
+
+1. Upload  POST http://172.22.11.242/dev/api/ocr/upload   file=sample.pdf (730 bytes)
+   signed payload : 1794770766:POST:/api/ocr/upload
+   X-TIMESTAMP    : 1794770766
+   X-SIGNATURE    : 45fcadd82abc38560795e56d9ad6701599d7d612849336de7047fdcc17faad5c
+   -> HTTP 401 
+      Server: nginx/1.24.0 (Ubuntu)
+      Date: Sun, 15 Nov 2026 19:26:06 GMT
+      Content-Length: 0
+      WWW-Authenticate: Basic realm="Realm"
+      clock difference to server: +1 s (allowed: 120 s)
+      body: <0 bytes>
+
+FAILED at step 1 (upload): HTTP 401.
+The server rejected the API key / signature (401, empty body), so no OCR was done.
+exit code: 1

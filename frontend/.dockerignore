@@ -1,0 +1,12 @@
+node_modules
+.next
+coverage
+tsconfig.tsbuildinfo
+Dockerfile
+.dockerignore
+.env
+.env.*
+**/*.test.ts
+**/*.test.tsx
+test/
+e2e/

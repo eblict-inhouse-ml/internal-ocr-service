@@ -1,0 +1,36 @@
+# ---- Secrets: never commit real credentials ----
+.env
+.env.*
+!.env.example
+secrets/*
+!secrets/.gitkeep
+*.pem
+*.key
+
+# ---- Rust ----
+backend/target/
+**/*.rs.bk
+
+# ---- Node / Next.js ----
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/coverage/
+frontend/test-results/
+frontend/playwright-report/
+frontend/next-env.d.ts
+frontend/*.tsbuildinfo
+node_modules/
+
+# ---- Editors / OS ----
+.DS_Store
+*.swp
+.idea/
+.vscode/
+
+# ---- TLS material for compose (operator-provided certificates) ----
+!deploy/certs/.gitkeep
+
+# ---- e2e run state (generated secrets and env) ----
+.e2e/
+*.dump

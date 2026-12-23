@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs SET lease_expires_at = now() + make_interval(secs => $3)\n          WHERE id = ANY($2) AND lease_owner = $1 AND status IN ('processing', 'queued')\n         RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "UuidArray",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "4c00fdd05453cfe02479861b8c57a5ba84b13b36a4450ff42fe7ffb05399eb6c"
+}

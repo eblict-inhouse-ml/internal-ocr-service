@@ -1,0 +1,9 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-bengali), ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+}
+
+body {
+  font-family: var(--font-sans);
+}

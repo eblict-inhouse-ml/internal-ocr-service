@@ -1,0 +1,6 @@
+msrv = "1.99"
+disallowed-methods = [
+    { path = "std::env::set_var", reason = "process-global and unsound with threads; pass config explicitly" },
+    { path = "std::env::remove_var", reason = "process-global and unsound with threads; pass config explicitly" },
+]
+allow-unwrap-in-tests = true

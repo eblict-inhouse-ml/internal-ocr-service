@@ -1,0 +1,20 @@
+# Run behind the shared gateway nginx (~/server_ctl/eblict-gateway-nginx-docker) instead
+# of Caddy. Use together with the base file:
+#
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.gateway.yml
+#   (or: docker compose -f docker-compose.yml -f docker-compose.gateway.yml ...)
+#
+# - Caddy is not started (it is only part of the "standalone" profile here).
+# - The edge network is created once, separately (scripts/create-edge-network.sh), and
+#   used as an *external* network, so the gateway nginx can join it and keep starting
+#   whether or not this stack is up.
+# - In .env set PUBLIC_ORIGIN=https://gateway.bangla.gov.bd and OCR_BASE_PATH=/intOCR.
+services:
+  caddy:
+    profiles: [standalone]
+
+networks:
+  edge:
+    !override
+    external: true
+    name: ocr-service_edge

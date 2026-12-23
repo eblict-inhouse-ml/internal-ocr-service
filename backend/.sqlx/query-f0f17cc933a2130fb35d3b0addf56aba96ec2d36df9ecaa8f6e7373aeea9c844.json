@@ -1,0 +1,132 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, owner_user_id, owner_client_id, filename, media_type, size_bytes,\n                page_count, status, handwritten, upstream_trace_id, upstream_project_id,\n                upstream_status,\n                progress, error_code, error_message, last_event_at, created_at, updated_at,\n                finished_at\n         FROM jobs WHERE id = $1 AND (owner_user_id = $2 OR owner_client_id = $3)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "owner_user_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 2,
+        "name": "owner_client_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 3,
+        "name": "filename",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "media_type",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "size_bytes",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 6,
+        "name": "page_count",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 7,
+        "name": "status",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 8,
+        "name": "handwritten",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 9,
+        "name": "upstream_trace_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 10,
+        "name": "upstream_project_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 11,
+        "name": "upstream_status",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 12,
+        "name": "progress",
+        "type_info": "Jsonb"
+      },
+      {
+        "ordinal": 13,
+        "name": "error_code",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 14,
+        "name": "error_message",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 15,
+        "name": "last_event_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 16,
+        "name": "created_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 17,
+        "name": "updated_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 18,
+        "name": "finished_at",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "f0f17cc933a2130fb35d3b0addf56aba96ec2d36df9ecaa8f6e7373aeea9c844"
+}

@@ -1,0 +1,930 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Bangla OCR Machine API",
+    "description": "For backend systems that submit documents for Bangla OCR. An admin creates a **machine client** in the web UI and hands you a `client_id` (`oc_…`) and a **secret**. The secret is shown once; never put it in source control, logs, or a browser.\n\nEvery request is signed. There are no bearer tokens and no cookies. Send `X-Client-Id`, `X-Timestamp`, `X-Nonce`, `X-Content-SHA256`, and `X-Signature` on every request. OpenAPI cannot express HMAC signing, so these appear as five API-key headers that are all required together; Swagger UI's \"Try it out\" cannot compute the signature for you.\n\n## Canonical string\n\n`X-Signature` is the lowercase hex HMAC-SHA256, keyed with your secret, of seven lines joined by `\\n` (no trailing newline):\n\n```\nv1\n{timestamp}\n{nonce}\n{METHOD}\n{path}\n{query}\n{body sha256}\n```\n\n- `METHOD` is upper case.\n- `path` is the request path exactly as sent, including any deployment prefix (sign `/intOCR/api/v1/jobs/…` when the service is published under `/intOCR`).\n- `query` is the canonical query string, or empty: decode every parameter, sort by name and then value, encode with the RFC 3986 unreserved set (`A-Z a-z 0-9 - . _ ~`, everything else as `%XX`), and join with `&`. A `+` is a literal plus. Send the query in exactly this form.\n- The body hash must equal `X-Content-SHA256`.\n\nA request is accepted when the timestamp is within 5 minutes of the server clock, the nonce was not used before, and the signature matches the current secret (or the previous one during the 24-hour rotation grace period). Every failure returns the same `401 UNAUTHORIZED` body.\n\nTest vector (dummy secret `dummy-secret-for-docs-only`): `POST /api/v1/jobs?format=txt&a=1`, timestamp `1704470400`, nonce `AbCdEf0123456789`, body `{\"hello\":\"world\"}`; canonical query `a=1&format=txt`; signature `84fa2236b3bc16f736161e234d7eaaf942b67e5261f62c964a46db2338a120d8`.\n\n## Limits (defaults)\n\nPDF, PNG, JPEG, or TIFF; one document per request; at most 20 pages and 25 MiB; at most 5 unfinished jobs per client; 60 requests per minute per client. Operators can change these.\n\nSee `docs/machine-api.md` for the full guide and runnable examples in Python, Node.js, and curl.\n",
+    "license": {
+      "name": "UNLICENSED",
+      "identifier": "UNLICENSED"
+    },
+    "version": "0.1.0"
+  },
+  "servers": [
+    {
+      "url": "/",
+      "description": "Prepend the deployment's path prefix (for example `/intOCR`), if any. The prefix is part of the signed path."
+    }
+  ],
+  "paths": {
+    "/api/v1/jobs": {
+      "get": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "List jobs",
+        "description": "The caller's jobs, newest first. Pass `nextCursor` back as `cursor` for the next page; it is absent on the last page.",
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "path",
+            "description": "Page size, 1-100 (default 20).",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1
+            },
+            "example": 20
+          },
+          {
+            "name": "cursor",
+            "in": "path",
+            "description": "The `nextCursor` of the previous page.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of jobs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`BAD_REQUEST`: the cursor is malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`UNAUTHORIZED`: authentication failed, for any reason. Check the clock, the secret, and the canonical string, in that order.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`FORBIDDEN`: the caller's address is not in the client's IP allowlist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`RATE_LIMITED` (over the requests-per-minute limit) or `TOO_MANY_ACTIVE_JOBS`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait before retrying."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ClientId": [],
+            "ContentSha256": [],
+            "Nonce": [],
+            "Signature": [],
+            "Timestamp": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Submit a document",
+        "description": "Submits one document for OCR. For a handwritten document, add an `isHandWritten` part with the value `true`; the job then reports `isHandWritten: true`. The file is judged by content, not by name, and held only in memory while it uploads. If the upload times out after being sent (`504 GATEWAY_UPLOAD_UNCERTAIN`) it may or may not have been accepted; resubmit deliberately, nothing is retried automatically.",
+        "operationId": "submit",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadForm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted. Poll the job or follow its events.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Submitted"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`BAD_REQUEST`: no `file` part, a second `file` or `isHandWritten` part, a part with any other name, or an `isHandWritten` value other than `true` or `false`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`UNAUTHORIZED`: authentication failed, for any reason. Check the clock, the secret, and the canonical string, in that order.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`FORBIDDEN`: the caller's address is not in the client's IP allowlist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`PAYLOAD_TOO_LARGE`: over the upload limit; `details.maxUploadBytes` has it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "`UNSUPPORTED_MEDIA_TYPE`: not a PDF, PNG, JPEG, or TIFF.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`PAGE_LIMIT_EXCEEDED` (`details` has `pages` and `maxPages`), `DOCUMENT_ENCRYPTED`, `DOCUMENT_UNREADABLE`, or `IMAGE_TOO_LARGE`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`RATE_LIMITED` (over the requests-per-minute limit) or `TOO_MANY_ACTIVE_JOBS`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait before retrying."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "`GATEWAY_UNAVAILABLE`, `GATEWAY_AUTH_FAILED`, or `GATEWAY_BAD_RESPONSE`. The job is recorded as `failed`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`BUSY`: the service is at capacity.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait before retrying."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "`GATEWAY_UPLOAD_UNCERTAIN`: the upload timed out after sending.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ClientId": [],
+            "ContentSha256": [],
+            "Nonce": [],
+            "Signature": [],
+            "Timestamp": []
+          }
+        ]
+      }
+    },
+    "/api/v1/jobs/{id}": {
+      "get": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Read a job",
+        "description": "One job: `status`, `pages`, `progress`, `error`, and timestamps. `completed` and `failed` are final. Jobs are deleted 30 days after they finish by default.",
+        "operationId": "read",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The job ID returned on submit.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The job.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`UNAUTHORIZED`: authentication failed, for any reason. Check the clock, the secret, and the canonical string, in that order.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`FORBIDDEN`: the caller's address is not in the client's IP allowlist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`JOB_NOT_FOUND`: no such job for this client (a job owned by someone else looks the same).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`RATE_LIMITED` (over the requests-per-minute limit) or `TOO_MANY_ACTIVE_JOBS`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait before retrying."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ClientId": [],
+            "ContentSha256": [],
+            "Nonce": [],
+            "Signature": [],
+            "Timestamp": []
+          }
+        ]
+      }
+    },
+    "/api/v1/jobs/{id}/events": {
+      "get": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Follow a job (Server-Sent Events)",
+        "description": "Sends the job's current state, then every change, then closes the stream after `completed` or `failed`. Each event is a `data:` line holding the JSON of a job, the same shape as `GET /api/v1/jobs/{id}`. Comment lines (`: keep-alive`) keep idle connections open. The signature covers this request like any other GET. Polling the job every few seconds is simpler for most integrations.",
+        "operationId": "stream",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The job ID returned on submit.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "An event stream.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`UNAUTHORIZED`: authentication failed, for any reason. Check the clock, the secret, and the canonical string, in that order.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`FORBIDDEN`: the caller's address is not in the client's IP allowlist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`JOB_NOT_FOUND`: no such job for this client (a job owned by someone else looks the same).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`RATE_LIMITED` (over the requests-per-minute limit) or `TOO_MANY_ACTIVE_JOBS`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait before retrying."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ClientId": [],
+            "ContentSha256": [],
+            "Nonce": [],
+            "Signature": [],
+            "Timestamp": []
+          }
+        ]
+      }
+    },
+    "/api/v1/jobs/{id}/result": {
+      "get": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Download the OCR result",
+        "description": "The OCR result of a completed job, as plain text or Word. It can be fetched any number of times, in either format. This service does not store results; they are streamed from the OCR gateway.",
+        "operationId": "result",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The job ID returned on submit.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "format",
+            "in": "path",
+            "description": "`txt` (default) or `docx`.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "example": "txt"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The result file.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/vnd.openxmlformats-officedocument.wordprocessingml.document": {
+                "schema": {
+                  "$ref": "#/components/schemas/BinaryFile"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`UNSUPPORTED_FORMAT`: `format` is not `txt` or `docx`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`UNAUTHORIZED`: authentication failed, for any reason. Check the clock, the secret, and the canonical string, in that order.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`FORBIDDEN`: the caller's address is not in the client's IP allowlist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`JOB_NOT_FOUND`: no such job for this client (a job owned by someone else looks the same).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`JOB_NOT_COMPLETED`: the job has not completed yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`RESULT_UNAVAILABLE`: the OCR gateway no longer holds the result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`RATE_LIMITED` (over the requests-per-minute limit) or `TOO_MANY_ACTIVE_JOBS`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait before retrying."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "`GATEWAY_UNAVAILABLE`, `GATEWAY_AUTH_FAILED`, or `GATEWAY_BAD_RESPONSE`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ClientId": [],
+            "ContentSha256": [],
+            "Nonce": [],
+            "Signature": [],
+            "Timestamp": []
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "BinaryFile": {
+        "type": "string",
+        "format": "binary"
+      },
+      "ErrorResponse": {
+        "type": "object",
+        "description": "The error body of every non-2xx response. Documentation-only: the real\nbody is built in [`crate::error`].",
+        "required": [
+          "code",
+          "message",
+          "requestId"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Stable, machine-readable code, e.g. `JOB_NOT_FOUND`.",
+            "example": "JOB_NOT_FOUND"
+          },
+          "details": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Extra context for some codes, e.g. `maxUploadBytes`, or `pages` and `maxPages`."
+          },
+          "message": {
+            "type": "string",
+            "example": "Job not found."
+          },
+          "requestId": {
+            "type": "string",
+            "description": "Quote this when reporting a problem."
+          }
+        }
+      },
+      "ErrorView": {
+        "type": "object",
+        "description": "Why a job failed.",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "`GATEWAY_OCR_FAILED`, `GATEWAY_TIMEOUT`, or another gateway error code.",
+            "example": "GATEWAY_OCR_FAILED"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "JobPage": {
+        "type": "object",
+        "description": "One page of a newest-first job listing.",
+        "required": [
+          "jobs"
+        ],
+        "properties": {
+          "jobs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JobView"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass back as `cursor` for the next page; absent on the last page."
+          }
+        }
+      },
+      "JobStatus": {
+        "type": "string",
+        "description": "A job's lifecycle status. `completed` and `failed` are terminal.",
+        "enum": [
+          "submitting",
+          "processing",
+          "queued",
+          "completed",
+          "failed"
+        ]
+      },
+      "JobView": {
+        "type": "object",
+        "description": "A job as the machine API and the web UI report it.",
+        "required": [
+          "id",
+          "status",
+          "filename",
+          "mediaType",
+          "pages",
+          "sizeBytes",
+          "isHandWritten",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ErrorView",
+                "description": "Present only when `status` is `failed`."
+              }
+            ]
+          },
+          "filename": {
+            "type": "string",
+            "description": "The uploaded file's name."
+          },
+          "finishedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Set once the job is `completed` or `failed`."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "isHandWritten": {
+            "type": "boolean",
+            "description": "The submission's `isHandWritten` flag; `false` when it was not sent."
+          },
+          "mediaType": {
+            "type": "string",
+            "description": "Detected from the content, not the file name.",
+            "example": "application/pdf"
+          },
+          "pages": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "progress": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ProgressView",
+                "description": "Present while the OCR gateway reports progress."
+              }
+            ]
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "status": {
+            "$ref": "#/components/schemas/JobStatus"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ProgressView": {
+        "type": "object",
+        "description": "Page counts reported by the OCR gateway while a job is queued or processing.",
+        "properties": {
+          "estimatedTime": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Passed through from the gateway; its shape is not guaranteed."
+          },
+          "processedPages": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "processingPages": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "queuedPages": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "totalPages": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
+      "Submitted": {
+        "type": "object",
+        "description": "The 202 response body.",
+        "required": [
+          "id",
+          "status",
+          "pages"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "pages": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "status": {
+            "$ref": "#/components/schemas/JobStatus"
+          }
+        }
+      },
+      "UploadForm": {
+        "type": "object",
+        "description": "The multipart request body of `POST /api/v1/jobs`.",
+        "required": [
+          "file"
+        ],
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "description": "The document: PDF, PNG, JPEG, or TIFF, in exactly one part named `file`."
+          },
+          "isHandWritten": {
+            "oneOf": [
+              {
+                "type": "string",
+                "description": "The value of the `isHandWritten` part.",
+                "enum": [
+                  "true",
+                  "false"
+                ]
+              }
+            ],
+            "description": "Optional, at most one part. `true` sends the document to the OCR gateway\nas handwritten; `false`, or no part at all, as printed text. Exactly the\nlowercase text `true` or `false`; anything else is `400 BAD_REQUEST`.\nSend it as a form part: a query parameter of this name is ignored.",
+            "default": "false"
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "ClientId": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Client-Id",
+        "description": "Your `oc_…` client ID."
+      },
+      "ContentSha256": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Content-SHA256",
+        "description": "Lowercase hex SHA-256 of the raw request body (of the empty string for a GET)."
+      },
+      "Nonce": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Nonce",
+        "description": "16-64 characters from `A-Z a-z 0-9 _ -`, never reused."
+      },
+      "Signature": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Signature",
+        "description": "Lowercase hex HMAC-SHA256 of the canonical string, keyed with your secret. See the API description."
+      },
+      "Timestamp": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Timestamp",
+        "description": "Current Unix time in seconds; accepted within 5 minutes of the server clock."
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "jobs",
+      "description": "Submit documents and collect their OCR results."
+    }
+  ]
+}

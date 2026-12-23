@@ -1,0 +1,93 @@
+[workspace]
+members = [".", "fake-gateway"]
+resolver = "2"
+
+[workspace.package]
+edition = "2021"
+rust-version = "1.99"
+publish = false
+license = "UNLICENSED"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unwrap_used = "warn"
+
+[package]
+name = "ocr-backend"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Secure internal gateway in front of the Bangla OCR Gateway (V3.0)"
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "ocr-backend"
+path = "src/main.rs"
+
+[dependencies]
+aes-gcm = "0.10.3"
+anyhow = "1"
+argon2 = { version = "0.5.3", features = ["std"] }
+async-stream = "0.3"
+axum = { version = "0.8", features = ["multipart", "macros"] }
+base64 = "0.22"
+bytes = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
+clap = { version = "4", features = ["derive"] }
+dashmap = "6"
+eventsource-stream = "0.2"
+futures = "0.3"
+governor = "0.10"
+hex = "0.4"
+hmac = "0.12"
+http = "1"
+http-body-util = "0.1"
+imagesize = "0.15"
+infer = { version = "0.19", default-features = false }
+ipnetwork = "0.20"
+lopdf = { version = "0.47", default-features = false }
+metrics = "0.24"
+metrics-exporter-prometheus = { version = "0.17", default-features = false }
+percent-encoding = "2"
+rand = "0.8"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "multipart", "http2"] }
+rpassword = "7"
+secrecy = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "macros", "migrate", "uuid", "chrono", "json", "ipnetwork"] }
+subtle = "2"
+thiserror = "2"
+tiff = { version = "0.10", default-features = false }
+tokio = { version = "1", features = ["full"] }
+tokio-util = "0.7"
+tower = { version = "0.5", features = ["util", "limit", "load-shed"] }
+tower-http = { version = "0.6", features = ["trace", "request-id", "timeout", "sensitive-headers", "util", "limit"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+url = "2"
+utoipa = { version = "5", features = ["chrono", "uuid"] }
+uuid = { version = "1", features = ["v4", "v7", "serde"] }
+zeroize = "1"
+
+[dev-dependencies]
+fake-gateway = { path = "fake-gateway" }
+tempfile = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+# Unwind (not abort): a panic while parsing an untrusted document on the
+# blocking pool must become DOCUMENT_UNREADABLE, not take the process down.
+panic = "unwind"

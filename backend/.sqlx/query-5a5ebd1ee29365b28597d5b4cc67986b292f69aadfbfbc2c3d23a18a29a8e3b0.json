@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH updated AS (\n            UPDATE jobs\n               SET status = $2,\n                   upstream_status = COALESCE($3, upstream_status),\n                   progress = COALESCE($4, progress),\n                   error_code = $5,\n                   error_message = $6,\n                   last_event_at = $7,\n                   updated_at = now(),\n                   finished_at = CASE WHEN $2 IN ('completed', 'failed') THEN now() END\n             WHERE id = $1\n               AND status NOT IN ('completed', 'failed')\n               AND (last_event_at IS NULL OR last_event_at <= $7)\n            RETURNING id\n         )\n         , recorded AS (\n            INSERT INTO job_events (job_id, source, upstream_status, status, progress, occurred_at)\n            SELECT id, $8, $3, $2, $4, $7 FROM updated\n            RETURNING job_id\n         )\n         SELECT job_id FROM recorded, LATERAL pg_notify('job_updates', job_id::text)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "job_id",
+        "type_info": "Uuid"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Jsonb",
+        "Text",
+        "Text",
+        "Timestamptz",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "5a5ebd1ee29365b28597d5b4cc67986b292f69aadfbfbc2c3d23a18a29a8e3b0"
+}

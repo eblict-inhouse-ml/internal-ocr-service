@@ -1,0 +1,194 @@
+# internal-ocr-service: reverse proxy, UI, API, database.
+#
+#   scripts/init-secrets.sh                  # once: create the secret files
+#   docker compose run --rm migrate          # schema + database roles
+#   docker compose run --rm backend create-admin --username <name>
+#   docker compose run --rm backend check-gateway
+#   docker compose up -d
+#
+# Only Caddy publishes ports. The database network is internal (no egress and no
+# published ports); the backend is on both networks, so it alone can reach the
+# OCR gateway (from your whitelisted egress address) and the database.
+#
+# Networks pin their subnets from this host's 172.20.X.0/27 plan. Never let
+# Docker choose: its default pool is 172.18.0.0/16, which takes the route back to
+# the SSH clients and disconnects them. Check `ip -4 route` before changing them.
+name: ocr-service
+
+x-hardened: &hardened
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp"]
+
+x-env-file: &env-file
+  env_file: ${OCR_ENV_FILE:-.env}
+
+services:
+  caddy:
+    <<: *hardened
+    build:
+      context: ./deploy
+      dockerfile: caddy.Dockerfile
+    image: ocr-caddy:${OCR_IMAGE_TAG:-local}
+    user: "65532:65532"
+    # Lets the unprivileged user bind 80/443 inside the container's own network namespace.
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: 0
+    ports:
+      - "${OCR_BIND_IP:-0.0.0.0}:${OCR_HTTP_PORT:-80}:80"
+      - "${OCR_BIND_IP:-0.0.0.0}:${OCR_HTTPS_PORT:-443}:443"
+    environment:
+      PUBLIC_HOST: ${OCR_PUBLIC_HOST:?set OCR_PUBLIC_HOST in .env}
+      CADDY_TLS: ${OCR_TLS_MODE:-internal}
+      RATE_LIMIT_PER_MIN: ${OCR_RATE_LIMIT_PER_MIN:-600}
+      OCR_BASE_PATH: ${OCR_BASE_PATH:-}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./deploy/certs:/certs:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [edge]
+    depends_on:
+      backend: {condition: service_healthy}
+      frontend: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:2019/config/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  frontend:
+    <<: *hardened
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_BASE_PATH: ${OCR_BASE_PATH:-}
+    image: ocr-frontend:${OCR_IMAGE_TAG:-local}
+    tmpfs:
+      - /tmp
+      - /app/.next/cache:uid=1000,gid=1000
+    networks:
+      edge:
+        # A name no other project's service on a shared network can have.
+        aliases: [ocr-frontend]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000${OCR_BASE_PATH:-}/login"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    <<: [*hardened, *env-file]
+    build:
+      context: ./backend
+      target: backend
+    image: ocr-backend:${OCR_IMAGE_TAG:-local}
+    environment:
+      OCR_GATEWAY_API_KEY_FILE: /run/secrets/ocr_gateway_api_key
+      OCR_GATEWAY_API_SECRET_FILE: /run/secrets/ocr_gateway_api_secret
+      # username:password for a proxy in front of the gateway; empty file = off.
+      OCR_GATEWAY_BASIC_AUTH_FILE: /run/secrets/ocr_gateway_basic_auth
+      APP_MASTER_KEY_FILE: /run/secrets/app_master_key
+      DATABASE_PASSWORD_FILE: /run/secrets/database_password
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?set PUBLIC_ORIGIN in .env}
+      OCR_GATEWAY_BASE_URL: ${OCR_GATEWAY_BASE_URL:-https://ocr.bangla.gov.bd/dev}
+      OCR_GATEWAY_ALLOW_INSECURE: ${OCR_GATEWAY_ALLOW_INSECURE:-false}
+      OCR_BASE_PATH: ${OCR_BASE_PATH:-}
+    secrets: [ocr_gateway_api_key, ocr_gateway_api_secret, ocr_gateway_basic_auth, app_master_key, database_password]
+    networks:
+      edge:
+        aliases: [ocr-backend]
+      data:
+    depends_on:
+      db: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/ocr-backend", "healthcheck"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  # One-shot: applies migrations as the database owner and sets the runtime
+  # role's password. Has the owner password; the long-running backend does not.
+  migrate:
+    <<: *hardened
+    restart: "no"
+    image: ocr-backend:${OCR_IMAGE_TAG:-local}
+    pull_policy: never
+    command: ["migrate"]
+    environment:
+      MIGRATE_DATABASE_URL: postgres://ocr_migrator@db:5432/ocr
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      DATABASE_PASSWORD_FILE: /run/secrets/database_password
+    secrets: [postgres_password, database_password]
+    networks: [data]
+    depends_on:
+      db: {condition: service_healthy}
+
+  db:
+    <<: *hardened
+    image: postgres:16-alpine
+    # The entrypoint starts as root to prepare the data directory, then drops to postgres.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    tmpfs:
+      - /tmp
+      - /var/run/postgresql
+    environment:
+      POSTGRES_USER: ocr_migrator
+      POSTGRES_DB: ocr
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets: [postgres_password]
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ocr_migrator -d ocr"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # Stands in for the OCR gateway: `docker compose --profile e2e up` (scripts/e2e.sh).
+  fake-gateway:
+    <<: *hardened
+    profiles: [e2e]
+    build:
+      context: ./backend
+      target: fake-gateway
+    image: ocr-fake-gateway:${OCR_IMAGE_TAG:-local}
+    environment:
+      FAKE_GATEWAY_API_KEY: ${FAKE_GATEWAY_API_KEY:-e2e-gateway-key}
+      FAKE_GATEWAY_API_SECRET: ${FAKE_GATEWAY_API_SECRET:-e2e-gateway-secret}
+    networks: [edge]
+
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: ${OCR_EDGE_SUBNET:-172.20.151.0/27}
+  data:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${OCR_DATA_SUBNET:-172.20.152.0/27}
+
+volumes:
+  dbdata:
+  caddy_data:
+  caddy_config:
+
+secrets:
+  ocr_gateway_api_key:
+    file: ${OCR_SECRETS_DIR:-./secrets}/ocr_gateway_api_key
+  ocr_gateway_api_secret:
+    file: ${OCR_SECRETS_DIR:-./secrets}/ocr_gateway_api_secret
+  ocr_gateway_basic_auth:
+    file: ${OCR_SECRETS_DIR:-./secrets}/ocr_gateway_basic_auth
+  app_master_key:
+    file: ${OCR_SECRETS_DIR:-./secrets}/app_master_key
+  database_password:
+    file: ${OCR_SECRETS_DIR:-./secrets}/database_password
+  postgres_password:
+    file: ${OCR_SECRETS_DIR:-./secrets}/postgres_password

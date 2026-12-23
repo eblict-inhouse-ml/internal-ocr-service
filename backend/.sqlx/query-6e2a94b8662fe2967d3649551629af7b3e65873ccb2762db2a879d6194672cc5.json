@@ -1,0 +1,60 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH candidates AS (\n            SELECT id, lease_owner AS previous_owner FROM jobs\n             WHERE status IN ('processing', 'queued')\n               AND upstream_trace_id IS NOT NULL\n               AND (lease_expires_at IS NULL OR lease_expires_at < now())\n             ORDER BY created_at\n             FOR UPDATE SKIP LOCKED\n             LIMIT $2\n         )\n         UPDATE jobs AS j\n            SET lease_owner = $1, lease_expires_at = now() + make_interval(secs => $3)\n           FROM candidates AS c\n          WHERE j.id = c.id\n         RETURNING j.id, j.upstream_trace_id AS \"trace_id!\", j.upstream_project_id,\n                   j.handwritten, j.status, j.created_at, c.previous_owner",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "trace_id!",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "upstream_project_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "handwritten",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 4,
+        "name": "status",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "created_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 6,
+        "name": "previous_owner",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "6e2a94b8662fe2967d3649551629af7b3e65873ccb2762db2a879d6194672cc5"
+}

@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH job AS (\n            INSERT INTO jobs (id, owner_user_id, owner_client_id, filename, media_type,\n                              size_bytes, page_count, status, handwritten)\n            VALUES ($1, $2, $3, $4, $5, $6, $7, 'submitting', $8)\n            RETURNING id, created_at\n         )\n         INSERT INTO job_events (job_id, source, status, occurred_at)\n         SELECT id, 'system', 'submitting', created_at FROM job",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Int8",
+        "Int4",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8a53960c6f95a90057ba31f36bc9aafe33ad68ecc2dd43fab9f021b96f0d2e82"
+}

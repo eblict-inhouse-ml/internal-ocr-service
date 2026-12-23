@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs SET lease_expires_at = NULL\n          WHERE lease_owner = $1 AND status IN ('processing', 'queued')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0f17279efca4e558a6b46a59532f19a9cd3c6d65e561bea3d93b1bd647bc8b7f"
+}

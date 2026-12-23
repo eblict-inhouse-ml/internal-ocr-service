@@ -1,0 +1,7 @@
+target/
+tests/
+Dockerfile
+dev.Dockerfile
+.dockerignore
+**/.env
+**/.env.*
